@@ -31,7 +31,6 @@ jobs:
       - name: Setup MysticGSI host dependencies
         run: |
           python3 setup_host.py
-          .venv/bin/python cli.py --help || python3 cli.py --help
 
       - name: Download and Decrypt Android 12 Firmware (A045FXXS1AWA2)
         run: |
@@ -70,11 +69,10 @@ jobs:
           echo "Target found: ${SYS_TARGET:-none}"
 
           if [ -n "$SYS_TARGET" ]; then
-            .venv/bin/python cli.py build "$SYS_TARGET" -o out/ || \
-            .venv/bin/python cli.py build "$SYS_TARGET"
+            .venv/bin/python cli.py build "a04_oneui4_android12" "$SYS_TARGET" --compress
           fi
 
-          find out workdir -maxdepth 3 \( -name "*.img" -o -name "*.xz" -o -name "*.gz" \)
+          find out workdir -maxdepth 4 \( -name "*.img" -o -name "*.xz" -o -name "*.gz" -o -name "*.lz4" \)
 
       - name: Upload GSI Artifact
         if: always()
@@ -83,5 +81,8 @@ jobs:
           name: gsi-oneui41-android12-A045FXXS1AWA2
           path: |
             out/**
-            workdir/extracted/*.img
+            workdir/**/*.img
+            workdir/**/*.xz
+            workdir/**/*.gz
+            workdir/**/*.lz4
           if-no-files-found: warn
