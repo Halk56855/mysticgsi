@@ -30,6 +30,8 @@ jobs:
 
       - name: Setup MysticGSI host dependencies
         run: |
+          sudo apt-get update -y
+          sudo apt-get install -y xz-utils
           python3 setup_host.py
 
       - name: Download and Decrypt Android 12 Firmware (A045FXXS1AWA2)
@@ -69,20 +71,56 @@ jobs:
           echo "Target found: ${SYS_TARGET:-none}"
 
           if [ -n "$SYS_TARGET" ]; then
-            .venv/bin/python cli.py build "a04_oneui4_android12" "$SYS_TARGET" --compress
+            .venv/bin/python cli.py build "a04_oneui4_android12" "$SYS_TARGET"
           fi
 
-          find out workdir -maxdepth 4 \( -name "*.img" -o -name "*.xz" -o -name "*.gz" -o -name "*.lz4" \)
+          find out -maxdepth 3 -ls
 
-      - name: Upload GSI Artifact
+      - name: Compress GSI into a single smallest .img.xz file
+        run: |
+          RAW_IMG=$(find out -maxdepth 3 -name "*.img" | head -n 1)
+          echo "Raw GSI image: ${RAW_IMG:-none}"
+
+          if [ -z "$RAW_IMG" ]; then
+            echo "No .img file found to compress."
+            exit 1
+          fi
+
+          FINAL_ARCHIVE="out/Oneui-a04-12-A045FXXS1AWA2-AB-MysticGSI.img.xz"
+          echo "Compressing with xz extreme (-9e -T0) into a single file..."
+          xz -9e -T0 -c "$RAW_IMG" > "$FINAL_ARCHIVE"
+
+          # حذف الملفات غير المضغوطة لإبقاء ملف واحد فقط
+          find out -type f ! -name "*.img.xz" -delete
+          ls -lh "$FINAL_ARCHIVE"
+
+      - name: Upload single compressed GSI to Gofile
+        if: always()
+        run: |
+          FILE_TO_UPLOAD=$(find out -maxdepth 2 -name "*.img.xz" | head -n 1)
+          echo "File to upload: ${FILE_TO_UPLOAD:-none}"
+
+          if [ -z "$FILE_TO_UPLOAD" ]; then
+            echo "No compressed file found in out/ to upload to Gofile."
+            exit 0
+          fi
+
+          SERVER=$(curl -s https://api.gofile.io/servers | python3 -c "import sys, json; d=json.load(sys.stdin); print(d.get('data', {}).get('servers', [{}])[0].get('name', ''))")
+          echo "Selected Gofile server: ${SERVER:-none}"
+
+          if [ -n "$SERVER" ]; then
+            RESPONSE=$(curl -s -F "file=@${FILE_TO_UPLOAD}" "https://${SERVER}.gofile.io/uploadFile")
+            echo "$RESPONSE"
+            DOWNLOAD_URL=$(echo "$RESPONSE" | python3 -c "import sys, json; print(json.load(sys.stdin).get('data', {}).get('downloadPage', ''))" 2>/dev/null || true)
+            echo "Gofile Download Link: ${DOWNLOAD_URL}"
+          else
+            echo "Could not fetch Gofile server; skipping Gofile upload."
+          fi
+
+      - name: Upload single compressed GSI Artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gsi-oneui41-android12-A045FXXS1AWA2
-          path: |
-            out/**
-            workdir/**/*.img
-            workdir/**/*.xz
-            workdir/**/*.gz
-            workdir/**/*.lz4
+          name: gsi-oneui41-android12-A045FXXS1AWA2-xz
+          path: out/*.img.xz
           if-no-files-found: warn
