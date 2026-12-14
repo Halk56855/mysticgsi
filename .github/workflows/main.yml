@@ -15,10 +15,6 @@ on:
         description: "Exact Android 12 firmware version (PDA/CSC/PHONE/DATA)"
         required: true
         default: "A045FXXS1AWA2/A045FOJM1AWA2/A045FXXS1AWA2/A045FXXS1AWA2"
-      direct_zip_url:
-        description: "Optional direct link to SamFw ZIP if Samsung FUS blocks old Android 12 download"
-        required: false
-        default: ""
 
 jobs:
   build-gsi:
@@ -35,45 +31,33 @@ jobs:
       - name: Setup MysticGSI host dependencies
         run: |
           python3 setup_host.py
+          .venv/bin/python cli.py --help || python3 cli.py --help
 
-      - name: Download Android 12 Firmware (A045FXXS1AWA2)
+      - name: Download and Decrypt Android 12 Firmware (A045FXXS1AWA2)
         run: |
           mkdir -p workdir/fw workdir/extracted
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          source "$HOME/.cargo/env"
+          cargo install samloader
 
-          if [ -n "${{ inputs.direct_zip_url }}" ]; then
-            echo "Downloading firmware ZIP from direct URL..."
-            curl -L "${{ inputs.direct_zip_url }}" -o workdir/fw/firmware.zip
-          else
-            echo "Installing samloader-rs and attempting FUS download..."
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-            source "$HOME/.cargo/env"
-            cargo install samloader
+          samloader download \
+            --model "${{ inputs.model }}" \
+            --region "${{ inputs.csc }}" \
+            --version "${{ inputs.fw_version }}" \
+            -o workdir/fw/firmware.zip
 
-            samloader download \
-              -m "${{ inputs.model }}" \
-              -r "${{ inputs.csc }}" \
-              -v "${{ inputs.fw_version }}" \
-              --select ap \
-              -o workdir/fw || \
-            samloader download \
-              -m "${{ inputs.model }}" \
-              -r "${{ inputs.csc }}" \
-              -v "${{ inputs.fw_version }}" \
-              -o workdir/fw
-          fi
+          ls -lh workdir/fw/
 
       - name: Extract AP and System Image
         run: |
           cd workdir/fw
-          for z in *.zip; do
-            [ -e "$z" ] && unzip -o "$z" -d ../extracted/
-          done
+          unzip -o firmware.zip -d ../extracted/
 
-          for t in ../extracted/AP_*.tar.md5 ../extracted/AP_*.tar AP_*.tar.md5 AP_*.tar; do
+          for t in ../extracted/AP_*.tar.md5 ../extracted/AP_*.tar; do
             [ -e "$t" ] && tar -xf "$t" -C ../extracted/
           done
 
-          for l in ../extracted/*.lz4 *.lz4; do
+          for l in ../extracted/*.lz4; do
             [ -e "$l" ] && lz4 -d -f "$l" "${l%.lz4}" || true
           done
 
@@ -82,13 +66,15 @@ jobs:
       - name: Build OneUI 4.1 GSI with MysticGSI
         run: |
           mkdir -p out
-          SYS_TARGET=$(find workdir/extracted workdir/fw -maxdepth 2 \( -name "system.img" -o -name "super.img" -o -name "AP_*.tar*" \) | head -n 1)
+          SYS_TARGET=$(find workdir/extracted -maxdepth 2 \( -name "system.img" -o -name "super.img" \) | head -n 1)
           echo "Target found: ${SYS_TARGET:-none}"
 
           if [ -n "$SYS_TARGET" ]; then
             .venv/bin/python cli.py build "$SYS_TARGET" -o out/ || \
             .venv/bin/python cli.py build "$SYS_TARGET"
           fi
+
+          find out workdir -maxdepth 3 \( -name "*.img" -o -name "*.xz" -o -name "*.gz" \)
 
       - name: Upload GSI Artifact
         if: always()
