@@ -1,0 +1,109 @@
+name: Telegram File to Gofile
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Public channel username (without @)"
+        required: true
+        default: "OvenUI"
+      message_id:
+        description: "Message ID"
+        required: true
+        default: "41"
+
+jobs:
+  download-and-upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install --no-cache-dir telethon cryptg requests
+
+      - name: Download from Telegram and upload to Gofile
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          TG_SESSION: ${{ secrets.TG_SESSION }}
+          GOFILE_TOKEN: ${{ secrets.GOFILE_TOKEN }}
+          CHANNEL_USERNAME: ${{ github.event.inputs.channel }}
+          MESSAGE_ID: ${{ github.event.inputs.message_id }}
+        run: |
+          mkdir -p downloaded_files
+          python - <<'EOF'
+          import os
+          import asyncio
+          import requests
+          from telethon import TelegramClient
+          from telethon.sessions import StringSession
+
+          api_id = int(os.environ["TG_API_ID"])
+          api_hash = os.environ["TG_API_HASH"]
+          session_str = os.environ.get("TG_SESSION", "").strip()
+          gofile_token = os.environ.get("GOFILE_TOKEN", "").strip()
+          channel = os.environ["CHANNEL_USERNAME"].lstrip("@")
+          msg_id = int(os.environ["MESSAGE_ID"])
+
+          async def download_tg_media():
+              client = TelegramClient(StringSession(session_str), api_id, api_hash)
+              async with client:
+                  if not session_str:
+                      print("=== NO TG_SESSION FOUND: INTERACTIVE LOGIN ===")
+                      new_session = client.session.save()
+                      print("Save this as TG_SESSION in GitHub Secrets:")
+                      print(new_session)
+
+                  msg = await client.get_messages(channel, ids=msg_id)
+                  if not msg:
+                      raise RuntimeError(f"Message {msg_id} not found in @{channel}")
+                  if not msg.media:
+                      raise RuntimeError(f"Message {msg_id} in @{channel} has no media/file attached")
+
+                  out_path = await client.download_media(msg, file="./downloaded_files/")
+                  if not out_path:
+                      raise RuntimeError("Failed to download file from Telegram")
+                  return out_path
+
+          def upload_to_gofile(file_path: str):
+              url = "https://upload.gofile.io/uploadfile"
+              headers = {}
+              if gofile_token:
+                  headers["Authorization"] = f"Bearer {gofile_token}"
+
+              with open(file_path, "rb") as f:
+                  resp = requests.post(url, files={"file": f}, headers=headers, timeout=600)
+
+              resp.raise_for_status()
+              data = resp.json()
+              if data.get("status") != "ok":
+                  raise RuntimeError(f"Gofile upload failed: {data}")
+              return data.get("data", {})
+
+          async def main():
+              local_file = await download_tg_media()
+              print("Downloaded from Telegram to:", local_file)
+
+              gofile_data = upload_to_gofile(local_file)
+              download_page = gofile_data.get("downloadPage")
+              file_name = gofile_data.get("name")
+
+              print("=== GOFILE UPLOAD RESULT ===")
+              print("Download Page:", download_page)
+              print("File Name:", file_name)
+
+              summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as s:
+                      s.write("### نتيجة الرفع إلى Gofile\n")
+                      s.write(f"- **اسم الملف:** `{file_name}`\n")
+                      s.write(f"- **رابط التحميل:** {download_page}\n")
+
+          asyncio.run(main())
+          EOF
