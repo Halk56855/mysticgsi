@@ -1,4 +1,4 @@
-name: Build GSI from SM-A037F One UI Core 3.1
+name: Build GSI from One UI 3 via samloader-rs (SM-A037F)
 
 on:
   workflow_dispatch:
@@ -8,24 +8,24 @@ on:
         required: true
         default: "SM-A037F"
       csc:
-        description: "CSC code (e.g. KSA, EGY, XSG, INS, ACR)"
+        description: "CSC code (e.g. KSA, EGY, XSG, THL, XID)"
         required: true
         default: "KSA"
       fw_version:
-        description: "Firmware version (PDA/CSC/PHONE/DATA)"
+        description: "One UI 3 (Android 11) firmware version (PDA/CSC/PHONE/DATA)"
         required: true
         default: "A037FXXU1AVC1/A037FOJM1AVC1/A037FXXU1AVC1/A037FXXU1AVC1"
       gsi_target:
         description: "MysticGSI target/profile name"
         required: true
-        default: "oneui_core_3_1_gsi"
+        default: "oneui3_android11_gsi"
       output_img_name:
         description: "Output GSI image filename (without .xz)"
         required: true
-        default: "SM-A037F-OneUICore3.1-GSI.img"
+        default: "SM-A037F-OneUI3-A11-GSI.img"
 
 jobs:
-  build-oneui-core-gsi:
+  build-oneui3-gsi:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -36,33 +36,39 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           df -h
 
-      - name: Install dependencies and setup MysticGSI host
+      - name: Install Rust toolchain and system dependencies
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y curl unzip xz-utils p7zip-full brotli tar lz4 android-sdk-libsparse-utils e2fsprogs file git python3 python3-pip
-          pip3 install --upgrade git+https://github.com/samloader/samloader.git
+          sudo apt-get install -y curl unzip xz-utils p7zip-full brotli tar lz4 android-sdk-libsparse-utils e2fsprogs file git pkg-config libssl-dev build-essential python3 python3-pip
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo --version
+          rustc --version
           if [ -f "setup_host.py" ]; then
             python3 setup_host.py
           fi
 
-      - name: Download and decrypt SM-A037F firmware via samloader
+      - name: Build samloader-rs from source
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          mkdir -p work/tools
+          git clone --depth 1 https://github.com/topjohnwu/samloader-rs.git work/tools/samloader-rs
+          cargo build --release --manifest-path work/tools/samloader-rs/Cargo.toml
+          sudo cp work/tools/samloader-rs/target/release/samloader-rs /usr/local/bin/samloader-rs
+          samloader-rs --help
+
+      - name: Download and decrypt One UI 3 firmware via samloader-rs
         run: |
           mkdir -p work/fw work/extracted work/gsi_build out
 
-          samloader -m "${{ inputs.model }}" -r "${{ inputs.csc }}" download \
-            -v "${{ inputs.fw_version }}" \
-            -O work/fw/
+          samloader-rs -m "${{ inputs.model }}" -r "${{ inputs.csc }}" -v "${{ inputs.fw_version }}" \
+            download -O work/fw/firmware.enc4
 
-          ENC_FILE=$(find work/fw -name "*.enc*" | head -n 1)
-          if [ -z "$ENC_FILE" ]; then
-            echo "Encrypted firmware file not found."
-            exit 1
-          fi
-
-          samloader -m "${{ inputs.model }}" -r "${{ inputs.csc }}" decrypt \
-            -v "${{ inputs.fw_version }}" \
-            -i "$ENC_FILE" \
-            -o work/fw/firmware.zip
+          samloader-rs -m "${{ inputs.model }}" -r "${{ inputs.csc }}" -v "${{ inputs.fw_version }}" \
+            decrypt -i work/fw/firmware.enc4 -o work/fw/firmware.zip
 
           ls -lh work/fw/firmware.zip
 
@@ -141,6 +147,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sm-a037f-oneuicore3-1-gsi-xz
+          name: oneui3-samloader-rs-gsi-xz
           path: out/*.img.xz
           if-no-files-found: warn
