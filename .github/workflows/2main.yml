@@ -8,11 +8,11 @@ on:
         required: true
         default: "SM-A037F"
       csc:
-        description: "CSC code (e.g. XID, XME, THL, AIS, GLB)"
+        description: "CSC code from SamFw (e.g. XID, XME, THL, AIS, GLB)"
         required: true
         default: "XID"
       fw_version:
-        description: "Firmware version (leave empty for latest/auto, or enter e.g. A037FXXS2BVI2/...)"
+        description: "Firmware version (leave empty for auto/latest, or enter e.g. A037FXXS2BVI2)"
         required: false
         default: ""
       gsi_target:
