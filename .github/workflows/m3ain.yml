@@ -44,22 +44,18 @@ jobs:
           from telethon import TelegramClient
           from telethon.sessions import StringSession
 
-          api_id = int(os.environ["TG_API_ID"])
-          api_hash = os.environ["TG_API_HASH"]
+          api_id = int(os.environ["TG_API_ID"].strip())
+          api_hash = os.environ["TG_API_HASH"].strip()
           session_str = os.environ.get("TG_SESSION", "").strip()
           gofile_token = os.environ.get("GOFILE_TOKEN", "").strip()
-          channel = os.environ["CHANNEL_USERNAME"].lstrip("@")
-          msg_id = int(os.environ["MESSAGE_ID"])
+          channel = os.environ["CHANNEL_USERNAME"].strip().lstrip("@")
+          msg_id = int(os.environ["MESSAGE_ID"].strip())
+
+          if not session_str:
+              raise RuntimeError("Missing TG_SESSION secret. Add it to GitHub Secrets before running.")
 
           async def download_tg_media():
-              client = TelegramClient(StringSession(session_str), api_id, api_hash)
-              async with client:
-                  if not session_str:
-                      print("=== NO TG_SESSION FOUND: INTERACTIVE LOGIN ===")
-                      new_session = client.session.save()
-                      print("Save this as TG_SESSION in GitHub Secrets:")
-                      print(new_session)
-
+              async with TelegramClient(StringSession(session_str), api_id, api_hash) as client:
                   msg = await client.get_messages(channel, ids=msg_id)
                   if not msg:
                       raise RuntimeError(f"Message {msg_id} not found in @{channel}")
