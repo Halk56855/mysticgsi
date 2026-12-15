@@ -1,0 +1,89 @@
+name: Process OvenROM_A037_V.3.9.zip
+
+on:
+  workflow_dispatch:
+    inputs:
+      zip_url:
+        description: "Direct HTTP/HTTPS download link for OvenROM_A037_V.3.9.zip"
+        required: true
+      output_name:
+        description: "Output archive filename (without .xz)"
+        required: true
+        default: "OvenROM_A037_V.3.9.img"
+
+jobs:
+  process-ovenrom:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free up disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h
+
+      - name: Install extraction and compression tools
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y curl unzip xz-utils p7zip-full brotli simg2img
+
+      - name: Download OvenROM_A037_V.3.9.zip
+        run: |
+          mkdir -p work/in work/extracted work/out
+          curl -L --fail -o "work/in/OvenROM_A037_V.3.9.zip" "${{ inputs.zip_url }}"
+          ls -lh "work/in/OvenROM_A037_V.3.9.zip"
+
+      - name: Extract archive contents
+        run: |
+          unzip -o "work/in/OvenROM_A037_V.3.9.zip" -d work/extracted/
+          find work/extracted -maxdepth 3 -ls
+
+          # تحويل system.new.dat.br إلى system.img إذا كان الروم بصيغة OTA/TWRP
+          if [ -f "work/extracted/system.new.dat.br" ] && [ -f "work/extracted/system.transfer.list" ]; then
+            brotli -d "work/extracted/system.new.dat.br" -o "work/extracted/system.new.dat"
+            git clone --depth 1 https://github.com/xpirt/sdat2img.git work/sdat2img
+            python3 work/sdat2img/sdat2img.py \
+              "work/extracted/system.transfer.list" \
+              "work/extracted/system.new.dat" \
+              "work/extracted/system.img"
+          fi
+
+      - name: Compress extracted image to .img.xz
+        run: |
+          TARGET_IMG=$(find work/extracted -maxdepth 3 \( -name "system.img" -o -name "super.img" -o -name "*.img" \) | head -n 1)
+          echo "Found image: ${TARGET_IMG:-none}"
+
+          if [ -z "$TARGET_IMG" ]; then
+            echo "No .img file found inside OvenROM_A037_V.3.9.zip"
+            exit 1
+          fi
+
+          FINAL_FILE="work/out/${{ inputs.output_name }}.xz"
+          xz -9e -T0 -c "$TARGET_IMG" > "$FINAL_FILE"
+          ls -lh "$FINAL_FILE"
+
+      - name: Upload compressed file to Gofile
+        if: always()
+        run: |
+          FILE_TO_UPLOAD=$(find work/out -maxdepth 1 -name "*.xz" | head -n 1)
+          if [ -z "$FILE_TO_UPLOAD" ]; then
+            echo "No .xz file to upload."
+            exit 0
+          fi
+
+          SERVER=$(curl -s https://api.gofile.io/servers | python3 -c "import sys, json; d=json.load(sys.stdin); print(d.get('data', {}).get('servers', [{}])[0].get('name', ''))")
+          if [ -n "$SERVER" ]; then
+            RESPONSE=$(curl -s -F "file=@${FILE_TO_UPLOAD}" "https://${SERVER}.gofile.io/uploadFile")
+            echo "$RESPONSE"
+            DOWNLOAD_URL=$(echo "$RESPONSE" | python3 -c "import sys, json; print(json.load(sys.stdin).get('data', {}).get('downloadPage', ''))" 2>/dev/null || true)
+            echo "Gofile Download Link: ${DOWNLOAD_URL}"
+          fi
+
+      - name: Upload GitHub Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: OvenROM-A037-V3.9-xz
+          path: work/out/*.xz
+          if-no-files-found: warn
