@@ -64,11 +64,14 @@ jobs:
       - name: Download and decrypt One UI 3 firmware via samloader
         run: |
           mkdir -p work/fw work/extracted work/gsi_build out
-          samloader download --help || true
-          samloader decrypt --help || true
 
-          samloader download -m "${{ inputs.model }}" -r "${{ inputs.csc }}" -v "${{ inputs.fw_version }}" -o work/fw/firmware.enc4
-          samloader decrypt -m "${{ inputs.model }}" -r "${{ inputs.csc }}" -v "${{ inputs.fw_version }}" -i work/fw/firmware.enc4 -o work/fw/firmware.zip
+          samloader download \
+            --model "${{ inputs.model }}" \
+            --region "${{ inputs.csc }}" \
+            --version "${{ inputs.fw_version }}" \
+            --no-extract \
+            --out-file work/fw/firmware.zip \
+            --force
 
           ls -lh work/fw/firmware.zip
 
