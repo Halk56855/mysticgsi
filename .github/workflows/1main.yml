@@ -57,17 +57,18 @@ jobs:
           mkdir -p work/tools
           git clone --depth 1 https://github.com/topjohnwu/samloader-rs.git work/tools/samloader-rs
           cargo build --release --manifest-path work/tools/samloader-rs/Cargo.toml
-          sudo cp work/tools/samloader-rs/target/release/samloader-rs /usr/local/bin/samloader-rs
-          samloader-rs --help
+          ls -lh work/tools/samloader-rs/target/release/
+          sudo cp work/tools/samloader-rs/target/release/samloader /usr/local/bin/samloader
+          samloader --help
 
-      - name: Download and decrypt One UI 3 firmware via samloader-rs
+      - name: Download and decrypt One UI 3 firmware via samloader
         run: |
           mkdir -p work/fw work/extracted work/gsi_build out
 
-          samloader-rs -m "${{ inputs.model }}" -r "${{ inputs.csc }}" -v "${{ inputs.fw_version }}" \
+          samloader -m "${{ inputs.model }}" -r "${{ inputs.csc }}" -v "${{ inputs.fw_version }}" \
             download -O work/fw/firmware.enc4
 
-          samloader-rs -m "${{ inputs.model }}" -r "${{ inputs.csc }}" -v "${{ inputs.fw_version }}" \
+          samloader -m "${{ inputs.model }}" -r "${{ inputs.csc }}" -v "${{ inputs.fw_version }}" \
             decrypt -i work/fw/firmware.enc4 -o work/fw/firmware.zip
 
           ls -lh work/fw/firmware.zip
