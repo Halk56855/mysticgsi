@@ -55,7 +55,14 @@ jobs:
               raise RuntimeError("Missing TG_SESSION secret. Add it to GitHub Secrets before running.")
 
           async def download_tg_media():
-              async with TelegramClient(StringSession(session_str), api_id, api_hash) as client:
+              async with TelegramClient(
+                  StringSession(session_str),
+                  api_id,
+                  api_hash,
+                  timeout=30,
+                  connection_retries=8,
+                  retry_delay=3,
+              ) as client:
                   msg = await client.get_messages(channel, ids=msg_id)
                   if not msg:
                       raise RuntimeError(f"Message {msg_id} not found in @{channel}")
