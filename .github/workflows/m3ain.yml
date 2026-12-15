@@ -42,6 +42,7 @@ jobs:
           import asyncio
           import requests
           from telethon import TelegramClient
+          from telethon.network import ConnectionTcpFull
           from telethon.sessions import StringSession
 
           api_id = int(os.environ["TG_API_ID"].strip())
@@ -59,9 +60,10 @@ jobs:
                   StringSession(session_str),
                   api_id,
                   api_hash,
-                  timeout=30,
-                  connection_retries=8,
-                  retry_delay=3,
+                  connection=ConnectionTcpFull,
+                  timeout=20,
+                  connection_retries=4,
+                  retry_delay=2,
               ) as client:
                   msg = await client.get_messages(channel, ids=msg_id)
                   if not msg:
