@@ -34,17 +34,24 @@ jobs:
       - name: Install dependencies and setup MysticGSI host
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y curl unzip xz-utils p7zip-full brotli tar lz4 android-sdk-libsparse-utils e2fsprogs git python3 python3-pip
+          sudo apt-get install -y curl unzip xz-utils p7zip-full brotli tar lz4 android-sdk-libsparse-utils e2fsprogs file git python3 python3-pip
           if [ -f "setup_host.py" ]; then
             python3 setup_host.py
           fi
 
-      - name: Download OvenROM archive
+      - name: Download and verify OvenROM archive
         run: |
           mkdir -p work/in work/extracted work/gsi_build out
           echo "Reference post: ${{ inputs.tg_reference }}"
-          curl -L --fail -o "work/in/OvenROM_A037_V.3.9.zip" "${{ inputs.direct_zip_url }}"
+          curl -L --fail -A "Mozilla/5.0" -o "work/in/OvenROM_A037_V.3.9.zip" "${{ inputs.direct_zip_url }}"
           ls -lh "work/in/OvenROM_A037_V.3.9.zip"
+          file "work/in/OvenROM_A037_V.3.9.zip" || true
+
+          if ! file "work/in/OvenROM_A037_V.3.9.zip" | grep -qiE "zip archive|7-zip archive"; then
+            echo "Downloaded file is not a valid ZIP/7z archive. First 15 lines:"
+            head -n 15 "work/in/OvenROM_A037_V.3.9.zip" || true
+            exit 1
+          fi
 
       - name: Extract and unpack system image
         run: |
