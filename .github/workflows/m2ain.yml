@@ -79,7 +79,6 @@ jobs:
             exit 1
           fi
 
-          # تحويل الصورة إلى raw إذا كانت sparse
           RAW_SRC="work/gsi_build/source_raw.img"
           if file "$SRC_IMG" | grep -qi "Android sparse image"; then
             simg2img "$SRC_IMG" "$RAW_SRC"
@@ -87,7 +86,6 @@ jobs:
             cp "$SRC_IMG" "$RAW_SRC"
           fi
 
-          # بناء صورة GSI عبر MysticGSI إن توفر cli.py وبيئة .venv
           if [ -f "cli.py" ] && [ -x ".venv/bin/python" ] && [ -n "${{ inputs.gsi_target }}" ]; then
             .venv/bin/python cli.py build "${{ inputs.gsi_target }}" "$RAW_SRC" || true
           fi
@@ -97,7 +95,6 @@ jobs:
             GSI_IMG="$RAW_SRC"
           fi
 
-          # فحص سلامة نظام الملفات إن كان ext4 وتحضير النسخة النهائية
           if file "$GSI_IMG" | grep -qi "ext4"; then
             e2fsck -fy "$GSI_IMG" || true
           fi
