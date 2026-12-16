@@ -8,13 +8,13 @@ on:
         required: true
         default: "SM-A037F"
       csc:
-        description: "CSC code from SamFw (e.g. XID, XME, THL, AIS, GLB)"
+        description: "CSC code from SamFw (e.g. XME, THL, XID, AIS, GLB)"
         required: true
-        default: "XID"
+        default: "XME"
       fw_version:
-        description: "Firmware version (optional: leave empty for auto, or enter PDA/CSC/PHONE/DATA)"
-        required: false
-        default: ""
+        description: "Exact One UI 4 (Android 12) version string (AP/CSC/CP/AP)"
+        required: true
+        default: "A037FXXS2BVI2/A037FOLM2BVI2/A037FXXS2BVI2/A037FXXS2BVI2"
       gsi_target:
         description: "MysticGSI target/profile name"
         required: true
@@ -65,28 +65,13 @@ jobs:
         run: |
           mkdir -p work/fw work/extracted work/gsi_build out
 
-          if [ -n "${{ inputs.fw_version }}" ]; then
-            samloader download \
-              --model "${{ inputs.model }}" \
-              --region "${{ inputs.csc }}" \
-              --version "${{ inputs.fw_version }}" \
-              --no-extract \
-              --out-file work/fw/firmware.zip \
-              --force || \
-            samloader download \
-              --model "${{ inputs.model }}" \
-              --region "${{ inputs.csc }}" \
-              --no-extract \
-              --out-file work/fw/firmware.zip \
-              --force
-          else
-            samloader download \
-              --model "${{ inputs.model }}" \
-              --region "${{ inputs.csc }}" \
-              --no-extract \
-              --out-file work/fw/firmware.zip \
-              --force
-          fi
+          samloader download \
+            --model "${{ inputs.model }}" \
+            --region "${{ inputs.csc }}" \
+            --version "${{ inputs.fw_version }}" \
+            --no-extract \
+            --out-file work/fw/firmware.zip \
+            --force
 
           ls -lh work/fw/firmware.zip
 
