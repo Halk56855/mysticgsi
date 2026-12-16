@@ -125,6 +125,8 @@ jobs:
               "*Drive*" "*Gmail*" "*Docs*" "*Sheets*" "*Slides*" "*Keep*"
               "*Newsstand*" "*Books*" "*Movies*" "*TV*" "*BasicDreams*" "*PhotoTable*"
               "*WallpaperBackup*" "*PartnerBookmarks*" "*Traceur*"
+              "*GalaxyStore*" "*SBrowser*" "*SamsungInternet*" "*SecEmail*" "*DigitalWellbeing*"
+              "*ParentalControls*" "*PrintSpooler*" "*WallpaperPicker*"
             )
 
             for pat in "${SAFE_BLOAT_PATTERNS[@]}"; do
