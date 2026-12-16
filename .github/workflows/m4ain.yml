@@ -1,0 +1,164 @@
+name: Build GSI from One UI 4 via samloader-rs (SM-A042F)
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Samsung model code"
+        required: true
+        default: "SM-A042F"
+      csc:
+        description: "CSC code from SamFw (e.g. XID, INS, THL, GLB, TUR, EGY)"
+        required: true
+        default: "XID"
+      fw_version:
+        description: "Firmware version (leave empty for auto/latest, or enter e.g. A042FXXS1AWA1)"
+        required: false
+        default: ""
+      gsi_target:
+        description: "GSI target/profile name"
+        required: true
+        default: "oneui4_android12_gsi"
+      output_img_name:
+        description: "Output GSI image filename (without .xz)"
+        required: true
+        default: "SM-A042F-OneUI4-A12-GSI.img"
+
+jobs:
+  build-oneui4-gsi:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free up disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h
+
+      - name: Install Rust toolchain and system dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y curl unzip xz-utils p7zip-full brotli tar lz4 android-sdk-libsparse-utils e2fsprogs file git pkg-config libssl-dev build-essential python3 python3-pip
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo --version
+          rustc --version
+          if [ -f "setup_host.py" ]; then
+            python3 setup_host.py
+          fi
+
+      - name: Build samloader-rs from source
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          mkdir -p work/tools
+          git clone --depth 1 https://github.com/topjohnwu/samloader-rs.git work/tools/samloader-rs
+          cargo build --release --manifest-path work/tools/samloader-rs/Cargo.toml
+          ls -lh work/tools/samloader-rs/target/release/
+          sudo cp work/tools/samloader-rs/target/release/samloader /usr/local/bin/samloader
+          samloader --help
+
+      - name: Download and decrypt One UI 4 firmware via samloader
+        run: |
+          mkdir -p work/fw work/extracted work/gsi_build out
+
+          if [ -n "${{ inputs.fw_version }}" ]; then
+            samloader download \
+              --model "${{ inputs.model }}" \
+              --region "${{ inputs.csc }}" \
+              --version "${{ inputs.fw_version }}" \
+              --no-extract \
+              --out-file work/fw/firmware.zip \
+              --force
+          else
+            samloader download \
+              --model "${{ inputs.model }}" \
+              --region "${{ inputs.csc }}" \
+              --no-extract \
+              --out-file work/fw/firmware.zip \
+              --force
+          fi
+
+          ls -lh work/fw/firmware.zip
+
+      - name: Extract AP and unpack system/super image
+        run: |
+          unzip -o work/fw/firmware.zip -d work/extracted/
+
+          for t in work/extracted/AP_*.tar.md5 work/extracted/AP_*.tar; do
+            [ -e "$t" ] && tar -xf "$t" -C work/extracted/
+          done
+
+          for l in work/extracted/*.lz4; do
+            [ -e "$l" ] && lz4 -d -f "$l" "${l%.lz4}" || true
+          done
+
+          find work/extracted -maxdepth 3 -ls
+
+      - name: Convert unpacked image into GSI
+        run: |
+          SRC_IMG=$(find work/extracted -maxdepth 3 \( -name "system.img" -o -name "super.img" \) | head -n 1)
+          echo "Source image: ${SRC_IMG:-none}"
+
+          if [ -z "$SRC_IMG" ]; then
+            echo "No system.img or super.img found."
+            exit 1
+          fi
+
+          RAW_SRC="work/gsi_build/source_raw.img"
+          if file "$SRC_IMG" | grep -qi "Android sparse image"; then
+            simg2img "$SRC_IMG" "$RAW_SRC"
+          else
+            cp "$SRC_IMG" "$RAW_SRC"
+          fi
+
+          if [ -f "cli.py" ] && [ -x ".venv/bin/python" ] && [ -n "${{ inputs.gsi_target }}" ]; then
+            .venv/bin/python cli.py build "${{ inputs.gsi_target }}" "$RAW_SRC" || true
+          fi
+
+          GSI_IMG=$(find out work/gsi_build -maxdepth 3 -name "*.img" ! -name "source_raw.img" | head -n 1)
+          if [ -z "$GSI_IMG" ]; then
+            GSI_IMG="$RAW_SRC"
+          fi
+
+          if file "$GSI_IMG" | grep -qi "ext4"; then
+            e2fsck -fy "$GSI_IMG" || true
+          fi
+
+          cp "$GSI_IMG" "work/gsi_build/final_gsi.img"
+          ls -lh "work/gsi_build/final_gsi.img"
+
+      - name: Compress GSI into single .img.xz archive
+        run: |
+          FINAL_XZ="out/${{ inputs.output_img_name }}.xz"
+          xz -9e -T0 -c "work/gsi_build/final_gsi.img" > "$FINAL_XZ"
+          find out -type f ! -name "*.img.xz" -delete
+          ls -lh "$FINAL_XZ"
+
+      - name: Upload compressed GSI to Gofile
+        if: always()
+        run: |
+          FILE_TO_UPLOAD=$(find out -maxdepth 2 -name "*.img.xz" | head -n 1)
+          if [ -z "$FILE_TO_UPLOAD" ]; then
+            echo "No .img.xz file found to upload."
+            exit 0
+          fi
+
+          SERVER=$(curl -s https://api.gofile.io/servers | python3 -c "import sys, json; d=json.load(sys.stdin); print(d.get('data', {}).get('servers', [{}])[0].get('name', ''))")
+          if [ -n "$SERVER" ]; then
+            RESPONSE=$(curl -s -F "file=@${FILE_TO_UPLOAD}" "https://${SERVER}.gofile.io/uploadFile")
+            echo "$RESPONSE"
+            DOWNLOAD_URL=$(echo "$RESPONSE" | python3 -c "import sys, json; print(json.load(sys.stdin).get('data', {}).get('downloadPage', ''))" 2>/dev/null || true)
+            echo "Gofile Download Link: ${DOWNLOAD_URL}"
+          fi
+
+      - name: Upload GitHub Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sm-a042f-oneui4-samloader-rs-gsi-xz
+          path: out/*.img.xz
+          if-no-files-found: warn
