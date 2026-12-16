@@ -1,4 +1,4 @@
-name: Build GSI - CANCUNF (XT2343-2 Android 14)
+name: Build Ultra-Light GSI - CANCUNF (XT2343-2 Android 14)
 
 on:
   workflow_dispatch:
@@ -11,10 +11,6 @@ on:
         description: "Target build profile / codename"
         required: true
         default: "cancunf_android14"
-      debloat_heavy:
-        description: "Remove extra bloatware & large prebuilt apps to shrink .img more (true/false)"
-        required: true
-        default: "true"
 
 jobs:
   build-gsi:
@@ -31,7 +27,7 @@ jobs:
       - name: Setup MysticGSI host dependencies
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y xz-utils unzip android-sdk-libsparse-utils e2fsprogs
+          sudo apt-get install -y xz-utils unzip android-sdk-libsparse-utils e2fsprogs erofs-utils file attr
           python3 setup_host.py
 
       - name: Download Firmware ZIP
@@ -84,73 +80,106 @@ jobs:
           rm -rf workdir
           find out -maxdepth 3 -ls
 
-      - name: Debloat and Ultra-Shrink GSI .img
+      - name: Extreme Debloat and Ultra-Shrink GSI .img
         run: |
           RAW_IMG=$(find out -maxdepth 3 -name "*.img" | head -n 1)
-          echo "Initial .img size:"
-          ls -lh "$RAW_IMG"
 
           if [ -z "$RAW_IMG" ]; then
             echo "No .img file found."
             exit 1
           fi
 
-          if file "$RAW_IMG" | grep -qi "ext4"; then
+          echo "Initial .img size:"
+          ls -lh "$RAW_IMG"
+          IMG_TYPE=$(file -b "$RAW_IMG")
+          echo "Detected image type: $IMG_TYPE"
+
+          if echo "$IMG_TYPE" | grep -qi "Android sparse image"; then
+            simg2img "$RAW_IMG" "${RAW_IMG}.unsparse"
+            mv "${RAW_IMG}.unsparse" "$RAW_IMG"
+            IMG_TYPE=$(file -b "$RAW_IMG")
+            echo "Unsparsed image type: $IMG_TYPE"
+          fi
+
+          extreme_debloat() {
+            local root="$1"
+            echo "Running extreme debloat on $root ..."
+
+            # قائمة شاملة لتطبيقات Google و Motorola والملفات الثقيلة غير الضرورية للإقلاع
+            local bloat_names=(
+              "*YouTube*" "*YTmusic*" "*Gmail*" "*Maps*" "*Photos*" "*Drive*"
+              "*Duo*" "*Meet*" "*Chrome*" "*Keep*" "*Docs*" "*Sheets*" "*Slides*"
+              "*TalkBack*" "*Wallpapers*" "*LiveWallpapers*" "*Moto*" "*motorola*"
+              "*Facebook*" "*Netflix*" "*TikTok*" "*Messages*" "*Calendar*"
+              "*Calculator*" "*Recorder*" "*SoundRecorder*" "*Gallery*" "*Music*"
+              "*Books*" "*Movies*" "*Games*" "*Assist*" "*Bugreport*" "*Traceur*"
+              "*PrintSpooler*" "*WallpaperCropper*" "*PrebuiltGmsCore*" "*Velvet*"
+              "*GoogleTTS*" "*SpeechServices*" "*AndroidAuto*" "*Wellbeing*"
+              "*DigitalWellbeing*" "*Turbo*" "*Tips*" "*Demo*" "*Retail*"
+              "*PartnerBookmarks*" "*BookmarkProvider*" "*UserDictionary*"
+              "*BasicDreams*" "*PhotoTable*" "*EasterEgg*" "*Stk*" "*SimAppDialog*"
+              "*EmergencyInfo*" "*SafetyHub*" "*PersonalSafety*" "*ARCore*"
+              "*Lens*" "*Assistant*" "*Podcasts*" "*News*" "*FilesGoogle*"
+            )
+
+            for pat in "${bloat_names[@]}"; do
+              sudo find "$root" \( -path "*/app/*" -o -path "*/priv-app/*" -o -path "*/product/*" -o -path "*/system_ext/*" \) -iname "$pat" -exec rm -rf {} + 2>/dev/null || true
+            done
+
+            # حذف ملفات oat/vdex/art الكبيرة للتطبيقات المحذوفة وملفات الوسائط الإضافية
+            sudo find "$root" -type f \( -name "*.mp4" -o -name "*.webm" -o -name "*.ogg" \) -size +500k -delete 2>/dev/null || true
+            sudo find "$root" -type d -name "tts" -exec rm -rf {} + 2>/dev/null || true
+          }
+
+          if echo "$IMG_TYPE" | grep -qi "EROFS"; then
+            EXTRACT_DIR="/tmp/erofs_root"
+            sudo rm -rf "$EXTRACT_DIR"
+            sudo mkdir -p "$EXTRACT_DIR"
+            fsck.erofs --extract="$EXTRACT_DIR" "$RAW_IMG"
+
+            extreme_debloat "$EXTRACT_DIR"
+
+            # استخراج file_contexts من الصورة إن وجد للحفاظ على صلاحيات SELinux عند إعادة البناء
+            FC_FILE=$(find "$EXTRACT_DIR" -name "plat_file_contexts" | head -n 1)
+            if [ -n "$FC_FILE" ]; then
+              echo "Rebuilding EROFS with lz4hc,12 and SELinux file_contexts..."
+              sudo mkfs.erofs -zlz4hc,12 -E legacy-compress --file-contexts="$FC_FILE" "${RAW_IMG}.new" "$EXTRACT_DIR"
+            else
+              echo "Rebuilding EROFS with lz4hc,12..."
+              sudo mkfs.erofs -zlz4hc,12 -E legacy-compress "${RAW_IMG}.new" "$EXTRACT_DIR"
+            fi
+
+            sudo mv "${RAW_IMG}.new" "$RAW_IMG"
+            sudo chown runner:runner "$RAW_IMG"
+            sudo rm -rf "$EXTRACT_DIR"
+
+          elif echo "$IMG_TYPE" | grep -qi "ext4"; then
+            MNT_DIR="/tmp/gsi_mnt"
+            sudo rm -rf "$MNT_DIR"
+            sudo mkdir -p "$MNT_DIR"
+
             e2fsck -y -f "$RAW_IMG" || true
             tune2fs -O ^read-only "$RAW_IMG" 2>/dev/null || true
             e2fsck -y -f "$RAW_IMG" || true
 
-            if [ "${{ inputs.debloat_heavy }}" = "true" ]; then
-              MNT_DIR="/tmp/gsi_mnt"
-              sudo mkdir -p "$MNT_DIR"
-              sudo mount -o loop,rw "$RAW_IMG" "$MNT_DIR"
-
-              # حذف تطبيقات وملفات زائدة شائعة في صور النظام لتخفيف حجم .img
-              BLOAT_PATTERNS=(
-                "*YouTube*"
-                "*YTmusic*"
-                "*Gmail*"
-                "*Maps*"
-                "*Photos*"
-                "*Drive*"
-                "*Duo*"
-                "*Meet*"
-                "*Chrome*"
-                "*Keep*"
-                "*Docs*"
-                "*Sheets*"
-                "*Slides*"
-                "*TalkBack*"
-                "*Wallpapers*"
-                "*LiveWallpapers*"
-                "*Moto*"
-                "*motorola*"
-                "*Facebook*"
-                "*Netflix*"
-                "*TikTok*"
-              )
-
-              for pat in "${BLOAT_PATTERNS[@]}"; do
-                sudo find "$MNT_DIR" -iname "$pat" -exec rm -rf {} + 2>/dev/null || true
-              done
-
-              sync
-              sudo umount "$MNT_DIR"
-              sudo rmdir "$MNT_DIR"
-            fi
+            sudo mount -o loop,rw "$RAW_IMG" "$MNT_DIR"
+            extreme_debloat "$MNT_DIR"
+            sync
+            sudo umount "$MNT_DIR"
+            sudo rmdir "$MNT_DIR" 2>/dev/null || true
 
             e2fsck -y -f "$RAW_IMG" || true
             resize2fs -M "$RAW_IMG"
             e2fsck -y -f "$RAW_IMG" || true
 
-            # هامش تشغيلي صغير 25MB لتقليل حجم .img إلى أقصى حد ممكن
+            # هامش أمان صغير 16MB فقط لأخف حجم .img ممكن
             CURRENT_SIZE=$(stat -c%s "$RAW_IMG")
-            NEW_SIZE=$((CURRENT_SIZE + 26214400))
+            NEW_SIZE=$((CURRENT_SIZE + 16777216))
             truncate -s "$NEW_SIZE" "$RAW_IMG"
             resize2fs "$RAW_IMG"
             e2fsck -y -f "$RAW_IMG" || true
           else
-            echo "Image is not ext4; skipping mount/debloat/resize2fs."
+            echo "Image format ($IMG_TYPE) could not be shrunk directly."
           fi
 
           echo "Final ultra-light .img size:"
@@ -159,7 +188,7 @@ jobs:
       - name: Compress ultra-light GSI into a single .img.xz file
         run: |
           RAW_IMG=$(find out -maxdepth 3 -name "*.img" | head -n 1)
-          FINAL_ARCHIVE="out/GSI-cancunf-14-U1TDS34.94-12-9-10-2-AB-MysticGSI.img.xz"
+          FINAL_ARCHIVE="out/GSI-cancunf-14-U1TDS34.94-12-9-10-2-UltraLight-AB-MysticGSI.img.xz"
           xz -9e -T0 -c "$RAW_IMG" > "$FINAL_ARCHIVE"
 
           find out -type f ! -name "*.img.xz" -delete
@@ -192,6 +221,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gsi-cancunf-android14-U1TDS34.94-12-9-10-2-xz
+          name: gsi-cancunf-android14-ultralight-xz
           path: out/*.img.xz
           if-no-files-found: warn
