@@ -15,6 +15,10 @@ on:
         description: "Firmware version from SamFw (e.g. A042FXXS1AWA1 or A042FXXU1AVL5; leave empty for auto)"
         required: false
         default: "A042FXXS1AWA1"
+      firmware_url:
+        description: "Optional direct fallback URL to firmware (.zip or AP_*.tar.md5/.tar) if samloader fails"
+        required: false
+        default: ""
       gsi_target:
         description: "MysticGSI target/profile name"
         required: true
@@ -143,32 +147,74 @@ jobs:
           sudo cp work/tools/samloader-rs/target/release/samloader /usr/local/bin/samloader
           samloader --help
 
-      - name: Download and decrypt One UI 4 firmware via samloader
+      - name: Download One UI 4 firmware via samloader with direct URL fallback
         run: |
           mkdir -p work/fw work/extracted work/gsi_build out
 
+          SAMLOADER_OK=0
           if [ -n "${{ inputs.fw_version }}" ]; then
-            samloader download \
+            if samloader download \
               --model "${{ inputs.model }}" \
               --region "${{ inputs.csc }}" \
               --version "${{ inputs.fw_version }}" \
               --no-extract \
               --out-file work/fw/firmware.zip \
-              --force
+              --force; then
+              SAMLOADER_OK=1
+            fi
           else
-            samloader download \
+            if samloader download \
               --model "${{ inputs.model }}" \
               --region "${{ inputs.csc }}" \
               --no-extract \
               --out-file work/fw/firmware.zip \
-              --force
+              --force; then
+              SAMLOADER_OK=1
+            fi
           fi
 
-          ls -lh work/fw/firmware.zip
+          if [ "$SAMLOADER_OK" -ne 1 ]; then
+            echo "samloader download failed."
+            if [ -z "${{ inputs.firmware_url }}" ]; then
+              echo "No firmware_url provided for fallback. Exiting."
+              exit 1
+            fi
+
+            echo "samloader failed; falling back to direct firmware_url..."
+            RAW_URL="${{ inputs.firmware_url }}"
+            CLEAN_NAME=$(basename "${RAW_URL%%\?*}")
+            [ -z "$CLEAN_NAME" ] && CLEAN_NAME="downloaded_firmware.bin"
+            TARGET_FILE="work/fw/${CLEAN_NAME}"
+
+            curl -fL --retry 3 --retry-delay 5 -A "Mozilla/5.0" "$RAW_URL" -o "$TARGET_FILE"
+          fi
+
+          ls -lh work/fw/
 
       - name: Extract AP and unpack system/super image
         run: |
-          unzip -o work/fw/firmware.zip -d work/extracted/
+          if [ -f "work/fw/firmware.zip" ]; then
+            unzip -o work/fw/firmware.zip -d work/extracted/
+          fi
+
+          for f in work/fw/*; do
+            [ -e "$f" ] || continue
+            [ "$f" = "work/fw/firmware.zip" ] && continue
+            case "$f" in
+              *.zip)
+                unzip -o "$f" -d work/extracted/
+                ;;
+              *.tar.md5|*.tar)
+                tar -xf "$f" -C work/extracted/
+                ;;
+              *.lz4)
+                lz4 -d -f "$f" "work/extracted/$(basename "${f%.lz4}")"
+                ;;
+              *)
+                cp "$f" "work/extracted/$(basename "$f")"
+                ;;
+            esac
+          done
 
           for t in work/extracted/AP_*.tar.md5 work/extracted/AP_*.tar; do
             [ -e "$t" ] && tar -xf "$t" -C work/extracted/
