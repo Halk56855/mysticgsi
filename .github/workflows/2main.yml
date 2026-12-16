@@ -8,13 +8,17 @@ on:
         required: true
         default: "SM-A037F"
       csc:
-        description: "CSC code from SamFw (e.g. XME, THL, XID, AIS, GLB)"
+        description: "CSC code (used when downloading via samloader)"
         required: true
-        default: "XME"
+        default: "XID"
       fw_version:
-        description: "Exact One UI 4 (Android 12) version string (AP/CSC/CP/AP)"
-        required: true
+        description: "Exact Android 12 version string (AP/CSC/CP/AP) when using samloader"
+        required: false
         default: "A037FXXS2BVI2/A037FOLM2BVI2/A037FXXS2BVI2/A037FXXS2BVI2"
+      firmware_url:
+        description: "Direct download URL for Android 12 firmware archive (.zip / .7z / .tar.md5) to bypass FUS S01"
+        required: false
+        default: ""
       gsi_target:
         description: "MysticGSI target/profile name"
         required: true
@@ -52,6 +56,7 @@ jobs:
           fi
 
       - name: Build samloader-rs from source
+        if: ${{ inputs.firmware_url == '' }}
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
           mkdir -p work/tools
@@ -61,23 +66,42 @@ jobs:
           sudo cp work/tools/samloader-rs/target/release/samloader /usr/local/bin/samloader
           samloader --help
 
-      - name: Download and decrypt One UI 4 firmware via samloader
+      - name: Download Android 12 firmware (Direct URL or samloader)
         run: |
           mkdir -p work/fw work/extracted work/gsi_build out
 
-          samloader download \
-            --model "${{ inputs.model }}" \
-            --region "${{ inputs.csc }}" \
-            --version "${{ inputs.fw_version }}" \
-            --no-extract \
-            --out-file work/fw/firmware.zip \
-            --force
+          if [ -n "${{ inputs.firmware_url }}" ]; then
+            curl -L --fail --retry 3 -o work/fw/firmware_pkg "${{ inputs.firmware_url }}"
+          else
+            if [ -z "${{ inputs.fw_version }}" ]; then
+              echo "Error: fw_version is required to avoid pulling newer Android versions."
+              exit 1
+            fi
+            samloader download \
+              --model "${{ inputs.model }}" \
+              --region "${{ inputs.csc }}" \
+              --version "${{ inputs.fw_version }}" \
+              --no-extract \
+              --out-file work/fw/firmware_pkg \
+              --force
+          fi
 
-          ls -lh work/fw/firmware.zip
+          ls -lh work/fw/firmware_pkg
+          file work/fw/firmware_pkg
 
-      - name: Extract AP and unpack system/super image
+      - name: Extract firmware archive and unpack system/super image
         run: |
-          unzip -o work/fw/firmware.zip -d work/extracted/
+          PKG="work/fw/firmware_pkg"
+
+          if file "$PKG" | grep -qi "Zip archive"; then
+            unzip -o "$PKG" -d work/extracted/
+          elif file "$PKG" | grep -qi "7-zip archive"; then
+            7z x -y "$PKG" -owork/extracted/
+          elif file "$PKG" | grep -qi "tar archive"; then
+            tar -xf "$PKG" -C work/extracted/
+          else
+            cp "$PKG" work/extracted/
+          fi
 
           for t in work/extracted/AP_*.tar.md5 work/extracted/AP_*.tar; do
             [ -e "$t" ] && tar -xf "$t" -C work/extracted/
