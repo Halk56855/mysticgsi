@@ -45,8 +45,9 @@ jobs:
           samloader download \
             --model "${{ inputs.model }}" \
             --region "${{ inputs.csc }}" \
+            --no-extract \
             --version "${{ inputs.fw_version }}" \
-            -o workdir/fw/firmware.zip
+            --out-file workdir/fw/firmware.zip
 
           ls -lh workdir/fw/
 
@@ -64,7 +65,6 @@ jobs:
             [ -e "$l" ] && lz4 -d -f "$l" "${l%.lz4}" && rm -f "$l" || true
           done
 
-          # حذف أي ملفات غير system.img أو super.img لتوفير المساحة
           find ../extracted/ -type f ! -name "system.img" ! -name "super.img" -delete
           ls -lh ../extracted/
 
@@ -78,7 +78,6 @@ jobs:
             .venv/bin/python cli.py build "a15_oneui9_android17" "$SYS_TARGET"
           fi
 
-          # حذف ملفات العمل الخام فوراً لتحرير المساحة قبل الضغط
           rm -rf workdir
           find out -maxdepth 3 -ls
 
@@ -93,17 +92,14 @@ jobs:
           echo "Size before debloat: $(du -h "$RAW_IMG")"
           mkdir -p mnt_gsi
 
-          # محاولة فك الضغط إذا كانت الصورة بصيغة Sparse
           if file "$RAW_IMG" | grep -q "Android sparse image"; then
             simg2img "$RAW_IMG" "${RAW_IMG}.raw" && mv "${RAW_IMG}.raw" "$RAW_IMG"
           fi
 
-          # عمل Mount للصورة لحذف التطبيقات والملفات الثقيلة غير الضرورية
           if sudo mount -o loop,rw "$RAW_IMG" mnt_gsi 2>/dev/null; then
             SYS_ROOT="mnt_gsi"
             [ -d "mnt_gsi/system" ] && SYS_ROOT="mnt_gsi/system"
 
-            # قائمة شاملة لتطبيقات Bloatware الثقيلة في OneUI
             BLOAT_APPS=(
               "Bixby*" "WakeupVoice*" "VisionIntelligence*" "Routine*"
               "SamsungKids*" "KidsHome*" "ARZone*" "AREmoji*" "AvatarEmoji*"
@@ -129,14 +125,12 @@ jobs:
                 -maxdepth 2 -iname "$app" -exec rm -rf {} + 2>/dev/null || true
             done
 
-            # حذف ملفات الوسائط الإضافية والخطوط غير الضرورية والـ TTS الثقيلة
             sudo rm -rf "$SYS_ROOT/preload" "$SYS_ROOT/tts" "$SYS_ROOT/media/audio/ringtones/"* \
               "$SYS_ROOT/media/audio/notifications/"* 2>/dev/null || true
 
             sudo sync
             sudo umount mnt_gsi
 
-            # تقليص حجم نظام الملفات ext4 الفارغ لأصغر مساحة فعلية ممكنة
             sudo e2fsck -yf "$RAW_IMG" || true
             sudo resize2fs -M "$RAW_IMG" || true
           else
@@ -158,7 +152,6 @@ jobs:
           echo "Compressing with xz extreme (-9e -T0) into a single file..."
           xz -9e -T0 -c "$RAW_IMG" > "$FINAL_ARCHIVE"
 
-          # حذف الملفات غير المضغوطة لإبقاء ملف واحد فقط
           find out -type f ! -name "*.img.xz" -delete
           ls -lh "$FINAL_ARCHIVE"
 
