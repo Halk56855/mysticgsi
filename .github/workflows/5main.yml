@@ -1,4 +1,4 @@
-name: Build Lite OneUI 9.0 (Android 17) GSI - A155FXXSDFZK3
+name: Build Safe Lite OneUI 9.0 (Android 17) GSI - A155FXXSDFZK3
 
 on:
   workflow_dispatch:
@@ -81,7 +81,7 @@ jobs:
           rm -rf workdir
           find out -maxdepth 3 -ls
 
-      - name: Extreme Debloat & Shrink GSI Image (Under 4GB)
+      - name: Safe Debloat & Shrink GSI Image (Under 6GB Without Breaking GSI)
         run: |
           RAW_IMG=$(find out -maxdepth 3 -name "*.img" | head -n 1)
           if [ -z "$RAW_IMG" ]; then
@@ -89,7 +89,7 @@ jobs:
             exit 1
           fi
 
-          echo "Size before debloat: $(du -h "$RAW_IMG")"
+          echo "Size before safe debloat: $(du -h "$RAW_IMG")"
           mkdir -p mnt_gsi
 
           if file "$RAW_IMG" | grep -q "Android sparse image"; then
@@ -100,7 +100,7 @@ jobs:
             SYS_ROOT="mnt_gsi"
             [ -d "mnt_gsi/system" ] && SYS_ROOT="mnt_gsi/system"
 
-            BLOAT_PATTERNS=(
+            SAFE_BLOAT_PATTERNS=(
               "*Bixby*" "*WakeupVoice*" "*VisionIntelligence*" "*Routine*"
               "*SamsungKids*" "*KidsHome*" "*ARZone*" "*AREmoji*" "*AvatarEmoji*"
               "*GameHome*" "*GameLauncher*" "*GameOptimizingService*" "*GameTools*"
@@ -109,49 +109,45 @@ jobs:
               "*OneDrive*" "*Microsoft*" "*Office*" "*LinkedIn*" "*Outlook*" "*SwiftKey*"
               "*Netflix*" "*Spotify*" "*YouTubeMusic*" "*Duo*" "*Meet*" "*Podcast*"
               "*SamsungPass*" "*SamsungPay*" "*SamsungWallet*" "*SamsungCheckout*"
-              "*SBrowser*" "*SamsungInternet*" "*SmartSwitch*" "*SmartThings*"
-              "*SamsungCloud*" "*SCloud*" "*Tips*" "*SamsungMembers*" "*Help*"
-              "*SamsungHealth*" "*GalaxyStore*" "*GalaxyThemes*" "*ThemeCenter*"
-              "*Dex*" "*DesktopMode*" "*Knox*" "*MDM*" "*SecureFolder*" "*Enterprise*"
+              "*SmartSwitch*" "*SmartThings*" "*SamsungCloud*" "*SCloud*"
+              "*Tips*" "*SamsungMembers*" "*SamsungHealth*" "*GalaxyThemes*" "*ThemeCenter*"
+              "*Dex*" "*DesktopMode*" "*SecureFolder*" "*Enterprise*"
               "*LiveDrawing*" "*PhotoEditor*" "*VideoEditor*" "*Sticker*" "*Collage*"
               "*LedCover*" "*GearManager*" "*Wearable*" "*DictDiotek*" "*EdgePanel*"
-              "*VoiceNote*" "*SNote*" "*SamsungNotes*" "*Maps*" "*Chrome*" "*Calendar*"
-              "*YouTube*" "*Photos*" "*Drive*" "*Gmail*" "*Docs*" "*Sheets*" "*Slides*"
-              "*Keep*" "*Newsstand*" "*Books*" "*Movies*" "*TV*" "*Assistant*" "*Wallet*"
-              "*PrintSpooler*" "*BookmarkProvider*" "*BasicDreams*" "*PhotoTable*"
-              "*WallpaperBackup*" "*PartnerBookmarks*" "*Traceur*" "*SimAppDialog*"
-              "*SecCalculator*" "*SecMyFiles*" "*SamsungClock*" "*Gallery20*"
-              "*Camera*" "*SecEmail*" "*SecContacts*" "*SecMms*" "*SecTeleService*"
-              "*DigitalWellbeing*" "*ParentalControls*" "*SoundPicker*" "*WallpaperPicker*"
-              "*Stk*" "*WapPushManager*" "*CarrierDefaultApp*" "*MmsService*"
+              "*VoiceNote*" "*SNote*" "*SamsungNotes*" "*Maps*" "*YouTube*" "*Photos*"
+              "*Drive*" "*Gmail*" "*Docs*" "*Sheets*" "*Slides*" "*Keep*"
+              "*Newsstand*" "*Books*" "*Movies*" "*TV*" "*BasicDreams*" "*PhotoTable*"
+              "*WallpaperBackup*" "*PartnerBookmarks*" "*Traceur*"
             )
 
-            for pat in "${BLOAT_PATTERNS[@]}"; do
-              sudo find "$SYS_ROOT" -maxdepth 6 -iname "$pat" -exec rm -rf {} + 2>/dev/null || true
+            for pat in "${SAFE_BLOAT_PATTERNS[@]}"; do
+              sudo find "$SYS_ROOT" -maxdepth 5 -iname "$pat" -exec rm -rf {} + 2>/dev/null || true
             done
 
-            sudo rm -rf "$SYS_ROOT/preload" "$SYS_ROOT/tts" "$SYS_ROOT/usr" \
-              "$SYS_ROOT/media/audio/"* \
-              "$SYS_ROOT/media/video/"* \
-              "$SYS_ROOT/fonts/NotoColorEmoji"* \
-              "$SYS_ROOT/app/LiveWallpapers"* \
-              "$SYS_ROOT/priv-app/LiveWallpapersPicker"* \
-              "$SYS_ROOT/product/media/"* \
-              "$SYS_ROOT/system_ext/media/"* 2>/dev/null || true
-
-            sudo find "$SYS_ROOT" \( -name "*.odex" -o -name "*.vdex" -o -name "*.art" \) 2>/dev/null | while read -r f; do
-              app_parent=$(dirname "$(dirname "$(dirname "$f")")")
-              if [ ! -d "$app_parent" ]; then
-                sudo rm -f "$f" 2>/dev/null || true
-              fi
-            done
+            # حذف مجلدات إضافية غير أساسية للإقلاع فقط
+            sudo rm -rf "$SYS_ROOT/preload" "$SYS_ROOT/tts" \
+              "$SYS_ROOT/media/audio/ringtones/"* \
+              "$SYS_ROOT/media/audio/notifications/"* 2>/dev/null || true
 
             sudo sync
             sudo umount mnt_gsi
 
             sudo zerofree -v "$RAW_IMG" || true
             sudo e2fsck -fy "$RAW_IMG" || true
-            TARGET_BLOCKS=$(( 3840 * 1024 * 1024 / 4096 ))
+
+            # حساب أقل حجم آمن للبيانات الفعلية مع هامش أمان 512MB
+            USED_BLOCKS=$(sudo dumpe2fs -h "$RAW_IMG" 2>/dev/null | awk '/Block count:/ {total=$3} /Free blocks:/ {free=$3} END {print total-free}')
+            [ -z "$USED_BLOCKS" ] && USED_BLOCKS=1400000
+            SAFE_BLOCKS=$(( USED_BLOCKS + 131072 ))
+            CAP_6G_BLOCKS=$(( 6100 * 1024 * 1024 / 4096 ))
+
+            if [ "$SAFE_BLOCKS" -lt "$CAP_6G_BLOCKS" ]; then
+              TARGET_BLOCKS="$SAFE_BLOCKS"
+            else
+              TARGET_BLOCKS="$CAP_6G_BLOCKS"
+            fi
+
+            echo "Target safe blocks: $TARGET_BLOCKS (~$(( TARGET_BLOCKS * 4096 / 1024 / 1024 )) MB)"
             sudo resize2fs -f "$RAW_IMG" "$TARGET_BLOCKS" || sudo resize2fs -f -M "$RAW_IMG" || true
             sudo e2fsck -fy "$RAW_IMG" || true
           else
@@ -159,7 +155,7 @@ jobs:
           fi
 
           rmdir mnt_gsi 2>/dev/null || true
-          echo "Size after debloat & shrink:"
+          echo "Size after safe shrink:"
           du -h "$RAW_IMG"
 
       - name: Compress GSI into a single smallest .img.xz file
@@ -170,7 +166,7 @@ jobs:
             exit 1
           fi
 
-          FINAL_ARCHIVE="out/OneUI9-Lite-a15-17-A155FXXSDFZK3-AB-MysticGSI.img.xz"
+          FINAL_ARCHIVE="out/OneUI9-Lite-Safe-a15-17-A155FXXSDFZK3-AB-MysticGSI.img.xz"
           echo "Compressing with xz extreme (-9e -T0) into a single file..."
           xz -9e -T0 -c "$RAW_IMG" > "$FINAL_ARCHIVE"
 
@@ -204,6 +200,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gsi-oneui9-lite-android17-A155FXXSDFZK3-xz
+          name: gsi-oneui9-lite-safe-android17-A155FXXSDFZK3-xz
           path: out/*.img.xz
           if-no-files-found: warn
