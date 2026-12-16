@@ -36,9 +36,10 @@ jobs:
           curl -fL --retry 3 --retry-delay 5 "${{ inputs.firmware_url }}" -o workdir/fw/firmware.zip
           ls -lh workdir/fw/
 
-      - name: Extract Firmware and System/Super Image
+      - name: Extract Firmware and Merge Sparsechunks into super.img
         run: |
           unzip -o workdir/fw/firmware.zip -d workdir/extracted/
+          rm -f workdir/fw/firmware.zip
 
           # فك ضغط أي ملفات مضغوطة إضافية إن وجدت داخل الحزمة
           find workdir/extracted -type f \( -name "*.tar.md5" -o -name "*.tar" \) | while read -r t; do
@@ -49,16 +50,20 @@ jobs:
             lz4 -d -f "$l" "${l%.lz4}" || true
           done
 
-          # تحويل صور sparse إلى raw img إذا لزم الأمر
-          if command -v simg2img >/dev/null 2>&1; then
-            for img in workdir/extracted/super.img* workdir/extracted/system.img*; do
-              if [ -f "$img" ] && file "$img" | grep -qi "Android sparse image"; then
-                simg2img "$img" "${img}.raw" && mv "${img}.raw" "$img"
-              fi
-            done
+          # دمج أجزاء super.img_sparsechunk.* بالترتيب الرقمي إلى super.img
+          if ls workdir/extracted/super.img_sparsechunk.* >/dev/null 2>&1; then
+            CHUNKS=$(ls -v workdir/extracted/super.img_sparsechunk.*)
+            echo "Merging sparse chunks:"
+            echo "$CHUNKS"
+            simg2img $CHUNKS workdir/extracted/super.img
+            rm -f workdir/extracted/super.img_sparsechunk.*
+          elif [ -f workdir/extracted/super.img ] && file workdir/extracted/super.img | grep -qi "Android sparse image"; then
+            simg2img workdir/extracted/super.img workdir/extracted/super.img.raw
+            mv workdir/extracted/super.img.raw workdir/extracted/super.img
           fi
 
           ls -lh workdir/extracted/
+          df -h
 
       - name: Build GSI with MysticGSI
         run: |
