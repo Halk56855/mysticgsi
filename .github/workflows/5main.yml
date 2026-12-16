@@ -35,10 +35,22 @@ jobs:
           sudo apt-get install -y xz-utils lz4 unzip e2fsprogs
           python3 setup_host.py
 
+      - name: Cache Cargo registry and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-samloader-v3
+
       - name: Download and Decrypt Latest Firmware (A155FXXSDFZK3)
         run: |
           mkdir -p workdir/fw workdir/extracted
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          fi
           source "$HOME/.cargo/env"
           cargo install samloader
 
