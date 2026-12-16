@@ -8,13 +8,13 @@ on:
         required: true
         default: "SM-A042F"
       csc:
-        description: "CSC code matching Android 12 firmware (e.g. INS, CAU, SEK, SKZ)"
+        description: "CSC code from SamFw (e.g. INS, SEK, VFJ, SLK, BKD, XID)"
         required: true
         default: "INS"
       fw_version:
-        description: "One UI 4 (Android 12) full firmware version (PDA/CSC/PHONE/DATA)"
-        required: true
-        default: "A042FXXS1AWA1/A042FODM1AWA1/A042FXXS1AWA1/A042FXXS1AWA1"
+        description: "Firmware version from SamFw (e.g. A042FXXS1AWA1 or A042FXXU1AVL5; leave empty for auto)"
+        required: false
+        default: "A042FXXS1AWA1"
       gsi_target:
         description: "MysticGSI target/profile name"
         required: true
@@ -35,6 +35,88 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           df -h
+
+      - name: Disable knoxguard_utils_patch in repository config/patches
+        run: |
+          python3 - <<'EOF'
+          import json
+          import pathlib
+
+          target_patch = "knoxguard_utils_patch"
+          modified_files = []
+
+          for path in pathlib.Path(".").rglob("*"):
+              if not path.is_file():
+                  continue
+              if ".git" in path.parts or "work" in path.parts or "out" in path.parts:
+                  continue
+              if path.suffix.lower() not in {".json", ".yaml", ".yml", ".py", ".sh", ".conf", ".toml", ".txt"}:
+                  continue
+
+              try:
+                  text = path.read_text(encoding="utf-8")
+              except Exception:
+                  continue
+
+              if target_patch not in text:
+                  continue
+
+              updated = text
+
+              if path.suffix.lower() == ".json":
+                  try:
+                      data = json.loads(text)
+
+                      def scrub(obj):
+                          if isinstance(obj, list):
+                              new_list = []
+                              changed = False
+                              for item in obj:
+                                  if isinstance(item, str) and target_patch in item:
+                                      changed = True
+                                      continue
+                                  if isinstance(item, dict) and (
+                                      item.get("name") == target_patch
+                                      or item.get("patch") == target_patch
+                                      or target_patch in str(item.get("file", ""))
+                                  ):
+                                      changed = True
+                                      continue
+                                  res_item, item_changed = scrub(item)
+                                  changed = changed or item_changed
+                                  new_list.append(res_item)
+                              return new_list, changed
+                          if isinstance(obj, dict):
+                              new_dict = {}
+                              changed = False
+                              for k, v in obj.items():
+                                  if isinstance(v, str) and target_patch in v:
+                                      changed = True
+                                      continue
+                                  res_v, v_changed = scrub(v)
+                                  changed = changed or v_changed
+                                  new_dict[k] = res_v
+                              return new_dict, changed
+                          return obj, False
+
+                      cleaned_data, was_changed = scrub(data)
+                      if was_changed:
+                          updated = json.dumps(cleaned_data, indent=2, ensure_ascii=False) + "\n"
+                  except Exception:
+                      pass
+
+              if updated == text:
+                  lines = text.splitlines(keepends=True)
+                  filtered_lines = [line for line in lines if target_patch not in line]
+                  if len(filtered_lines) != len(lines):
+                      updated = "".join(filtered_lines)
+
+              if updated != text:
+                  path.write_text(updated, encoding="utf-8")
+                  modified_files.append(str(path))
+
+          print("Modified files:", modified_files if modified_files else "None found")
+          EOF
 
       - name: Install Rust toolchain and system dependencies
         run: |
@@ -65,13 +147,22 @@ jobs:
         run: |
           mkdir -p work/fw work/extracted work/gsi_build out
 
-          samloader download \
-            --model "${{ inputs.model }}" \
-            --region "${{ inputs.csc }}" \
-            --version "${{ inputs.fw_version }}" \
-            --no-extract \
-            --out-file work/fw/firmware.zip \
-            --force
+          if [ -n "${{ inputs.fw_version }}" ]; then
+            samloader download \
+              --model "${{ inputs.model }}" \
+              --region "${{ inputs.csc }}" \
+              --version "${{ inputs.fw_version }}" \
+              --no-extract \
+              --out-file work/fw/firmware.zip \
+              --force
+          else
+            samloader download \
+              --model "${{ inputs.model }}" \
+              --region "${{ inputs.csc }}" \
+              --no-extract \
+              --out-file work/fw/firmware.zip \
+              --force
+          fi
 
           ls -lh work/fw/firmware.zip
 
@@ -150,6 +241,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: oneui4-samloader-rs-gsi-xz
+          name: sm-a042f-oneui4-samloader-rs-gsi-xz
           path: out/*.img.xz
           if-no-files-found: warn
