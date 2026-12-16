@@ -81,7 +81,7 @@ jobs:
           rm -rf workdir
           find out -maxdepth 3 -ls
 
-      - name: Safe Debloat & Shrink GSI Image (Under 6GB Without Breaking GSI)
+      - name: Safe Debloat & Shrink GSI Image (No Corruption)
         run: |
           RAW_IMG=$(find out -maxdepth 3 -name "*.img" | head -n 1)
           if [ -z "$RAW_IMG" ]; then
@@ -99,6 +99,13 @@ jobs:
           if sudo mount -o loop,rw "$RAW_IMG" mnt_gsi 2>/dev/null; then
             SYS_ROOT="mnt_gsi"
             [ -d "mnt_gsi/system" ] && SYS_ROOT="mnt_gsi/system"
+
+            echo "=== Top 15 Largest Directories (system, product, system_ext) ==="
+            sudo find "$SYS_ROOT" "$SYS_ROOT/product" "$SYS_ROOT/system_ext" \
+              -mindepth 1 -maxdepth 2 -type d 2>/dev/null \
+              | xargs -r sudo du -sh 2>/dev/null \
+              | sort -hr \
+              | head -n 15
 
             SAFE_BLOAT_PATTERNS=(
               "*Bixby*" "*WakeupVoice*" "*VisionIntelligence*" "*Routine*"
@@ -124,7 +131,6 @@ jobs:
               sudo find "$SYS_ROOT" -maxdepth 5 -iname "$pat" -exec rm -rf {} + 2>/dev/null || true
             done
 
-            # حذف مجلدات إضافية غير أساسية للإقلاع فقط
             sudo rm -rf "$SYS_ROOT/preload" "$SYS_ROOT/tts" \
               "$SYS_ROOT/media/audio/ringtones/"* \
               "$SYS_ROOT/media/audio/notifications/"* 2>/dev/null || true
@@ -135,21 +141,18 @@ jobs:
             sudo zerofree -v "$RAW_IMG" || true
             sudo e2fsck -fy "$RAW_IMG" || true
 
-            # حساب أقل حجم آمن للبيانات الفعلية مع هامش أمان 512MB
-            USED_BLOCKS=$(sudo dumpe2fs -h "$RAW_IMG" 2>/dev/null | awk '/Block count:/ {total=$3} /Free blocks:/ {free=$3} END {print total-free}')
-            [ -z "$USED_BLOCKS" ] && USED_BLOCKS=1400000
-            SAFE_BLOCKS=$(( USED_BLOCKS + 131072 ))
-            CAP_6G_BLOCKS=$(( 6100 * 1024 * 1024 / 4096 ))
+            TOTAL_BLOCKS=$(sudo dumpe2fs -h "$RAW_IMG" 2>/dev/null | awk -F: '/Block count:/ {gsub(/ /,"",$2); print $2; exit}')
+            FREE_BLOCKS=$(sudo dumpe2fs -h "$RAW_IMG" 2>/dev/null | awk -F: '/Free blocks:/ {gsub(/ /,"",$2); print $2; exit}')
 
-            if [ "$SAFE_BLOCKS" -lt "$CAP_6G_BLOCKS" ]; then
-              TARGET_BLOCKS="$SAFE_BLOCKS"
+            if [ -n "$TOTAL_BLOCKS" ] && [ -n "$FREE_BLOCKS" ]; then
+              USED_BLOCKS=$(( TOTAL_BLOCKS - FREE_BLOCKS ))
+              TARGET_BLOCKS=$(( USED_BLOCKS + 65536 ))
+              echo "Allocated blocks: $USED_BLOCKS | Target blocks: $TARGET_BLOCKS (~$(( TARGET_BLOCKS * 4096 / 1024 / 1024 )) MB)"
+              sudo resize2fs -f "$RAW_IMG" "$TARGET_BLOCKS" || sudo resize2fs -f -M "$RAW_IMG" || true
+              sudo e2fsck -fy "$RAW_IMG" || true
             else
-              TARGET_BLOCKS="$CAP_6G_BLOCKS"
+              sudo resize2fs -f -M "$RAW_IMG" || true
             fi
-
-            echo "Target safe blocks: $TARGET_BLOCKS (~$(( TARGET_BLOCKS * 4096 / 1024 / 1024 )) MB)"
-            sudo resize2fs -f "$RAW_IMG" "$TARGET_BLOCKS" || sudo resize2fs -f -M "$RAW_IMG" || true
-            sudo e2fsck -fy "$RAW_IMG" || true
           else
             echo "Image is EROFS/Read-Only or cannot be mounted; skipping internal debloat."
           fi
