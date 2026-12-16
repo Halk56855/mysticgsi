@@ -105,7 +105,6 @@ jobs:
             local root="$1"
             echo "Running extreme debloat on $root ..."
 
-            # قائمة شاملة لتطبيقات Google و Motorola والملفات الثقيلة غير الضرورية للإقلاع
             local bloat_names=(
               "*YouTube*" "*YTmusic*" "*Gmail*" "*Maps*" "*Photos*" "*Drive*"
               "*Duo*" "*Meet*" "*Chrome*" "*Keep*" "*Docs*" "*Sheets*" "*Slides*"
@@ -126,7 +125,6 @@ jobs:
               sudo find "$root" \( -path "*/app/*" -o -path "*/priv-app/*" -o -path "*/product/*" -o -path "*/system_ext/*" \) -iname "$pat" -exec rm -rf {} + 2>/dev/null || true
             done
 
-            # حذف ملفات oat/vdex/art الكبيرة للتطبيقات المحذوفة وملفات الوسائط الإضافية
             sudo find "$root" -type f \( -name "*.mp4" -o -name "*.webm" -o -name "*.ogg" \) -size +500k -delete 2>/dev/null || true
             sudo find "$root" -type d -name "tts" -exec rm -rf {} + 2>/dev/null || true
           }
@@ -139,13 +137,10 @@ jobs:
 
             extreme_debloat "$EXTRACT_DIR"
 
-            # استخراج file_contexts من الصورة إن وجد للحفاظ على صلاحيات SELinux عند إعادة البناء
             FC_FILE=$(find "$EXTRACT_DIR" -name "plat_file_contexts" | head -n 1)
             if [ -n "$FC_FILE" ]; then
-              echo "Rebuilding EROFS with lz4hc,12 and SELinux file_contexts..."
               sudo mkfs.erofs -zlz4hc,12 -E legacy-compress --file-contexts="$FC_FILE" "${RAW_IMG}.new" "$EXTRACT_DIR"
             else
-              echo "Rebuilding EROFS with lz4hc,12..."
               sudo mkfs.erofs -zlz4hc,12 -E legacy-compress "${RAW_IMG}.new" "$EXTRACT_DIR"
             fi
 
@@ -153,17 +148,23 @@ jobs:
             sudo chown runner:runner "$RAW_IMG"
             sudo rm -rf "$EXTRACT_DIR"
 
-          elif echo "$IMG_TYPE" | grep -qi "ext4"; then
+          elif echo "$IMG_TYPE" | grep -Eqi "ext2|ext3|ext4"; then
+            echo "Matched ext2/ext3/ext4 filesystem. Unsharing blocks & mounting..."
             MNT_DIR="/tmp/gsi_mnt"
             sudo rm -rf "$MNT_DIR"
             sudo mkdir -p "$MNT_DIR"
 
+            # توسيع مؤقت بسيط قبل فك shared_blocks لضمان وجود مساحة لفك الكتل المشتركة
+            truncate -s +512M "$RAW_IMG"
             e2fsck -y -f "$RAW_IMG" || true
             tune2fs -O ^read-only "$RAW_IMG" 2>/dev/null || true
+            e2fsck -y -f -E unshare_blocks "$RAW_IMG" || true
+            resize2fs "$RAW_IMG" || true
             e2fsck -y -f "$RAW_IMG" || true
 
             sudo mount -o loop,rw "$RAW_IMG" "$MNT_DIR"
             extreme_debloat "$MNT_DIR"
+            df -h "$MNT_DIR"
             sync
             sudo umount "$MNT_DIR"
             sudo rmdir "$MNT_DIR" 2>/dev/null || true
