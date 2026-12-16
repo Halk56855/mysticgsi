@@ -11,6 +11,10 @@ on:
         description: "Target build profile / codename"
         required: true
         default: "cancunf_android14"
+      debloat_heavy:
+        description: "Remove extra bloatware & large prebuilt apps to shrink .img more (true/false)"
+        required: true
+        default: "true"
 
 jobs:
   build-gsi:
@@ -27,7 +31,7 @@ jobs:
       - name: Setup MysticGSI host dependencies
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y xz-utils unzip android-sdk-libsparse-utils
+          sudo apt-get install -y xz-utils unzip android-sdk-libsparse-utils e2fsprogs
           python3 setup_host.py
 
       - name: Download Firmware ZIP
@@ -39,9 +43,8 @@ jobs:
       - name: Extract Firmware and Merge Sparsechunks into super.img
         run: |
           unzip -o workdir/fw/firmware.zip -d workdir/extracted/
-          rm -f workdir/fw/firmware.zip
+          rm -rf workdir/fw
 
-          # فك ضغط أي ملفات مضغوطة إضافية إن وجدت داخل الحزمة
           find workdir/extracted -type f \( -name "*.tar.md5" -o -name "*.tar" \) | while read -r t; do
             tar -xf "$t" -C workdir/extracted/
           done
@@ -50,7 +53,6 @@ jobs:
             lz4 -d -f "$l" "${l%.lz4}" || true
           done
 
-          # دمج أجزاء super.img_sparsechunk.* بالترتيب الرقمي إلى super.img
           if ls workdir/extracted/super.img_sparsechunk.* >/dev/null 2>&1; then
             CHUNKS=$(ls -v workdir/extracted/super.img_sparsechunk.*)
             echo "Merging sparse chunks:"
@@ -62,6 +64,7 @@ jobs:
             mv workdir/extracted/super.img.raw workdir/extracted/super.img
           fi
 
+          find workdir/extracted -type f ! -name "super.img" ! -name "system.img" -delete
           ls -lh workdir/extracted/
           df -h
 
@@ -78,23 +81,87 @@ jobs:
             exit 1
           fi
 
+          rm -rf workdir
           find out -maxdepth 3 -ls
 
-      - name: Compress GSI into a single smallest .img.xz file
+      - name: Debloat and Ultra-Shrink GSI .img
         run: |
           RAW_IMG=$(find out -maxdepth 3 -name "*.img" | head -n 1)
-          echo "Raw GSI image: ${RAW_IMG:-none}"
+          echo "Initial .img size:"
+          ls -lh "$RAW_IMG"
 
           if [ -z "$RAW_IMG" ]; then
-            echo "No .img file found to compress."
+            echo "No .img file found."
             exit 1
           fi
 
+          if file "$RAW_IMG" | grep -qi "ext4"; then
+            e2fsck -y -f "$RAW_IMG" || true
+            tune2fs -O ^read-only "$RAW_IMG" 2>/dev/null || true
+            e2fsck -y -f "$RAW_IMG" || true
+
+            if [ "${{ inputs.debloat_heavy }}" = "true" ]; then
+              MNT_DIR="/tmp/gsi_mnt"
+              sudo mkdir -p "$MNT_DIR"
+              sudo mount -o loop,rw "$RAW_IMG" "$MNT_DIR"
+
+              # حذف تطبيقات وملفات زائدة شائعة في صور النظام لتخفيف حجم .img
+              BLOAT_PATTERNS=(
+                "*YouTube*"
+                "*YTmusic*"
+                "*Gmail*"
+                "*Maps*"
+                "*Photos*"
+                "*Drive*"
+                "*Duo*"
+                "*Meet*"
+                "*Chrome*"
+                "*Keep*"
+                "*Docs*"
+                "*Sheets*"
+                "*Slides*"
+                "*TalkBack*"
+                "*Wallpapers*"
+                "*LiveWallpapers*"
+                "*Moto*"
+                "*motorola*"
+                "*Facebook*"
+                "*Netflix*"
+                "*TikTok*"
+              )
+
+              for pat in "${BLOAT_PATTERNS[@]}"; do
+                sudo find "$MNT_DIR" -iname "$pat" -exec rm -rf {} + 2>/dev/null || true
+              done
+
+              sync
+              sudo umount "$MNT_DIR"
+              sudo rmdir "$MNT_DIR"
+            fi
+
+            e2fsck -y -f "$RAW_IMG" || true
+            resize2fs -M "$RAW_IMG"
+            e2fsck -y -f "$RAW_IMG" || true
+
+            # هامش تشغيلي صغير 25MB لتقليل حجم .img إلى أقصى حد ممكن
+            CURRENT_SIZE=$(stat -c%s "$RAW_IMG")
+            NEW_SIZE=$((CURRENT_SIZE + 26214400))
+            truncate -s "$NEW_SIZE" "$RAW_IMG"
+            resize2fs "$RAW_IMG"
+            e2fsck -y -f "$RAW_IMG" || true
+          else
+            echo "Image is not ext4; skipping mount/debloat/resize2fs."
+          fi
+
+          echo "Final ultra-light .img size:"
+          ls -lh "$RAW_IMG"
+
+      - name: Compress ultra-light GSI into a single .img.xz file
+        run: |
+          RAW_IMG=$(find out -maxdepth 3 -name "*.img" | head -n 1)
           FINAL_ARCHIVE="out/GSI-cancunf-14-U1TDS34.94-12-9-10-2-AB-MysticGSI.img.xz"
-          echo "Compressing with xz extreme (-9e -T0) into a single file..."
           xz -9e -T0 -c "$RAW_IMG" > "$FINAL_ARCHIVE"
 
-          # حذف الملفات غير المضغوطة لإبقاء ملف واحد فقط
           find out -type f ! -name "*.img.xz" -delete
           ls -lh "$FINAL_ARCHIVE"
 
