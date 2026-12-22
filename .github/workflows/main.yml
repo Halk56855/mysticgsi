@@ -68,8 +68,9 @@ jobs:
           samloader download \
             --model "${{ inputs.model }}" \
             --region "${{ inputs.csc }}" \
+            --no-extract \
             --version "${{ inputs.fw_version }}" \
-            -o workdir/fw/firmware.zip
+            --out-file workdir/fw/firmware.zip
 
           ls -lh workdir/fw/firmware.zip
 
