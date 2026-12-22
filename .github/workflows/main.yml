@@ -126,7 +126,7 @@ jobs:
           rm -rf workdir/extracted
           find out -maxdepth 3 -ls
 
-      - name: Best-effort patch on output system.img (ext4 / F2FS)
+      - name: Best-effort patch on output system.img (ext2/3/4 / F2FS)
         if: inputs.patch_knox_prop == 'true'
         run: |
           RAW_IMG=$(find out -maxdepth 3 -type f -name "*system*.img" | head -n 1)
@@ -141,7 +141,7 @@ jobs:
           echo "Detected image type: $IMG_TYPE"
 
           FS_TYPE=""
-          if echo "$IMG_TYPE" | grep -q "ext4 filesystem"; then
+          if echo "$IMG_TYPE" | grep -Eq "ext[234] filesystem"; then
             FS_TYPE="ext4"
           elif echo "$IMG_TYPE" | grep -qi "F2FS"; then
             FS_TYPE="f2fs"
@@ -197,7 +197,8 @@ jobs:
           echo "Raw GSI image: ${RAW_IMG:-none}"
           test -n "$RAW_IMG"
 
-          FINAL_ARCHIVE="out/Oneui-a04-12-${{ inputs.model }}-AB-MysticGSI.img.xz"
+          OUT_DIR=$(dirname "$RAW_IMG")
+          FINAL_ARCHIVE="${OUT_DIR}/Oneui-a04-12-${{ inputs.model }}-AB-MysticGSI.img.xz"
           echo "Compressing with xz (-8 -T0)..."
           xz -8 -T0 -c "$RAW_IMG" > "$FINAL_ARCHIVE"
 
@@ -207,7 +208,7 @@ jobs:
       - name: Upload single compressed GSI to Gofile
         if: always()
         run: |
-          FILE_TO_UPLOAD=$(find out -maxdepth 2 -type f -name "*.img.xz" | head -n 1)
+          FILE_TO_UPLOAD=$(find out -maxdepth 3 -type f -name "*.img.xz" | head -n 1)
           if [ -z "$FILE_TO_UPLOAD" ]; then
             echo "No compressed file found in out/."
             exit 0
@@ -228,5 +229,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: gsi-oneui41-android12-${{ inputs.model }}-xz
-          path: out/*.img.xz
+          path: out/**/*.img.xz
           if-no-files-found: warn
