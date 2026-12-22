@@ -50,7 +50,7 @@ jobs:
         run: |
           sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends \
-            xz-utils lz4 p7zip-full android-sdk-libsparse-utils e2fsprogs
+            xz-utils lz4 p7zip-full android-sdk-libsparse-utils e2fsprogs f2fs-tools file
           python3 setup_host.py
 
       - name: Cache Cargo & samloader
@@ -126,20 +126,40 @@ jobs:
           rm -rf workdir/extracted
           find out -maxdepth 3 -ls
 
-      - name: Best-effort patch on output ext4 system.img
+      - name: Best-effort patch on output system.img (ext4 / F2FS)
         if: inputs.patch_knox_prop == 'true'
         run: |
           RAW_IMG=$(find out -maxdepth 3 -type f -name "*system*.img" | head -n 1)
           [ -n "$RAW_IMG" ] || RAW_IMG=$(find out -maxdepth 3 -type f -name "*.img" | head -n 1)
           test -n "$RAW_IMG"
 
-          if ! file "$RAW_IMG" | grep -q "ext4 filesystem"; then
-            echo "Output image is not raw ext4; skipping mount patch."
+          if file "$RAW_IMG" | grep -q "Android sparse image" && command -v simg2img >/dev/null 2>&1; then
+            simg2img "$RAW_IMG" "${RAW_IMG}.raw" && mv "${RAW_IMG}.raw" "$RAW_IMG"
+          fi
+
+          IMG_TYPE=$(file -b "$RAW_IMG")
+          echo "Detected image type: $IMG_TYPE"
+
+          FS_TYPE=""
+          if echo "$IMG_TYPE" | grep -q "ext4 filesystem"; then
+            FS_TYPE="ext4"
+          elif echo "$IMG_TYPE" | grep -qi "F2FS"; then
+            FS_TYPE="f2fs"
+          else
+            echo "Unsupported image type for loop mount; skipping patch."
             exit 0
           fi
 
           mkdir -p workdir/mnt
-          sudo mount -o loop "$RAW_IMG" workdir/mnt
+          if [ "$FS_TYPE" = "f2fs" ]; then
+            sudo modprobe f2fs 2>/dev/null || true
+          fi
+
+          if ! sudo mount -t "$FS_TYPE" -o loop "$RAW_IMG" workdir/mnt; then
+            echo "Failed to mount $FS_TYPE image; skipping patch."
+            rmdir workdir/mnt || true
+            exit 0
+          fi
 
           for pkg in KnoxGuard MDMApp KLMSAgent KnoxEnrollmentService; do
             for dir in "system/priv-app/$pkg" "system/app/$pkg" "priv-app/$pkg" "app/$pkg"; do
@@ -163,7 +183,12 @@ jobs:
 
           sudo umount workdir/mnt
           rmdir workdir/mnt
-          sudo e2fsck -fy "$RAW_IMG" || true
+
+          if [ "$FS_TYPE" = "ext4" ]; then
+            sudo e2fsck -fy "$RAW_IMG" || true
+          elif [ "$FS_TYPE" = "f2fs" ]; then
+            sudo fsck.f2fs -f "$RAW_IMG" || true
+          fi
 
       - name: Compress GSI into single .img.xz
         run: |
