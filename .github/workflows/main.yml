@@ -43,7 +43,7 @@ jobs:
         run: |
           sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends \
-            xz-utils lz4 p7zip-full android-sdk-libsparse-utils simg2img img2simg e2fsprogs
+            xz-utils lz4 p7zip-full android-sdk-libsparse-utils e2fsprogs
           python3 setup_host.py
 
       - name: Cache Cargo & samloader
@@ -91,7 +91,7 @@ jobs:
 
           for img in workdir/extracted/*.img; do
             [ -e "$img" ] || continue
-            if file "$img" | grep -q "Android sparse image"; then
+            if file "$img" | grep -q "Android sparse image" && command -v simg2img >/dev/null 2>&1; then
               simg2img "$img" "${img}.raw" && mv "${img}.raw" "$img"
             fi
           done
@@ -128,7 +128,6 @@ jobs:
           mkdir -p workdir/mnt
           sudo mount -o loop "$RAW_IMG" workdir/mnt
 
-          # 1) تعطيل بعض حزم الحماية/الإدارة في حال وجودها (مع فحص أمان)
           for pkg in KnoxGuard MDMApp KLMSAgent KnoxEnrollmentService; do
             for dir in "system/priv-app/$pkg" "system/app/$pkg" "priv-app/$pkg" "app/$pkg"; do
               if [ -d "workdir/mnt/$dir" ]; then
@@ -138,7 +137,6 @@ jobs:
             done
           done
 
-          # 2) إضافة خصائص تخفيف فحص الصلاحيات بدون تغيير ro.build.type بشكل جذري
           for prop in "workdir/mnt/system/build.prop" "workdir/mnt/build.prop"; do
             if [ -f "$prop" ]; then
               grep -q "ro.control_privapp_permissions=" "$prop" || echo "ro.control_privapp_permissions=log" | sudo tee -a "$prop" >/dev/null
