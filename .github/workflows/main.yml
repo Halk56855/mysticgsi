@@ -1,5 +1,8 @@
 name: Build OneUI 4.1 (Android 12) GSI - A045FXXS1AWA2
 
+permissions:
+  contents: read
+
 on:
   workflow_dispatch:
     inputs:
@@ -17,6 +20,10 @@ on:
         default: "A045FXXS1AWA2/A045FOJM1AWA2/A045FXXS1AWA2/A045FXXS1AWA2"
       patch_knox_prop:
         description: "Apply best-effort build.prop / KnoxGuard cleanup on output system.img (true/false)"
+        required: false
+        default: "true"
+      clean_build_prop_dupes:
+        description: "Deduplicate conflicting tail props in system/build.prop (true/false)"
         required: false
         default: "true"
 
@@ -59,11 +66,13 @@ jobs:
       - name: Download and Decrypt Firmware
         run: |
           mkdir -p workdir/fw workdir/extracted
+          export PATH="$HOME/.cargo/bin:$PATH"
           if ! command -v samloader >/dev/null 2>&1; then
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
             source "$HOME/.cargo/env"
             cargo install samloader --locked
           fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
           samloader download \
             --model "${{ inputs.model }}" \
@@ -106,11 +115,13 @@ jobs:
           echo "Target found: ${SYS_TARGET:-none}"
           test -n "$SYS_TARGET"
 
-          export TARGET_ARCH="arm64"
-          export TARGET_PARTITION_TYPE="AB"
-          export TARGET_DEVICE_MODEL="${{ inputs.model }}"
+          PY_BIN="python3"
+          [ -x ".venv/bin/python" ] && PY_BIN=".venv/bin/python"
 
-          .venv/bin/python cli.py build "a04_oneui4_android12" "$SYS_TARGET"
+          TARGET_ARCH="arm64" \
+          TARGET_PARTITION_TYPE="AB" \
+          TARGET_DEVICE_MODEL="${{ inputs.model }}" \
+          "$PY_BIN" cli.py build "a04_oneui4_android12" "$SYS_TARGET"
 
           rm -rf workdir/extracted
           find out -maxdepth 3 -ls
@@ -118,7 +129,8 @@ jobs:
       - name: Best-effort patch on output ext4 system.img
         if: inputs.patch_knox_prop == 'true'
         run: |
-          RAW_IMG=$(find out -maxdepth 3 -type f -name "*.img" | head -n 1)
+          RAW_IMG=$(find out -maxdepth 3 -type f -name "*system*.img" | head -n 1)
+          [ -n "$RAW_IMG" ] || RAW_IMG=$(find out -maxdepth 3 -type f -name "*.img" | head -n 1)
           test -n "$RAW_IMG"
 
           if ! file "$RAW_IMG" | grep -q "ext4 filesystem"; then
@@ -140,24 +152,29 @@ jobs:
 
           for prop in "workdir/mnt/system/build.prop" "workdir/mnt/build.prop"; do
             if [ -f "$prop" ]; then
+              if [ "${{ inputs.clean_build_prop_dupes }}" = "true" ]; then
+                sudo python3 scripts/clean_build_prop.py "$prop"
+              fi
+
               grep -q "ro.control_privapp_permissions=" "$prop" || echo "ro.control_privapp_permissions=log" | sudo tee -a "$prop" >/dev/null
               grep -q "persist.sys.knox.userinfo=" "$prop" || echo "persist.sys.knox.userinfo=0" | sudo tee -a "$prop" >/dev/null
             fi
           done
 
           sudo umount workdir/mnt
-          rm -rf workdir/mnt
+          rmdir workdir/mnt
           sudo e2fsck -fy "$RAW_IMG" || true
 
       - name: Compress GSI into single .img.xz
         run: |
-          RAW_IMG=$(find out -maxdepth 3 -type f -name "*.img" | head -n 1)
+          RAW_IMG=$(find out -maxdepth 3 -type f -name "*system*.img" | head -n 1)
+          [ -n "$RAW_IMG" ] || RAW_IMG=$(find out -maxdepth 3 -type f -name "*.img" | head -n 1)
           echo "Raw GSI image: ${RAW_IMG:-none}"
           test -n "$RAW_IMG"
 
           FINAL_ARCHIVE="out/Oneui-a04-12-${{ inputs.model }}-AB-MysticGSI.img.xz"
-          echo "Compressing with xz (-8 -T0 --memlimit-compress=12G)..."
-          xz -8 -T0 --memlimit-compress=12G -c "$RAW_IMG" > "$FINAL_ARCHIVE"
+          echo "Compressing with xz (-8 -T0)..."
+          xz -8 -T0 -c "$RAW_IMG" > "$FINAL_ARCHIVE"
 
           find out -type f ! -name "*.img.xz" -delete
           ls -lh "$FINAL_ARCHIVE"
