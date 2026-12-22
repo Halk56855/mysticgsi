@@ -163,7 +163,7 @@ jobs:
 
           for pkg in KnoxGuard MDMApp KLMSAgent KnoxEnrollmentService; do
             for dir in "system/priv-app/$pkg" "system/app/$pkg" "priv-app/$pkg" "app/$pkg"; do
-              if [ -d "workdir/mnt/$dir" ]; then
+              if sudo test -d "workdir/mnt/$dir"; then
                 echo "Removing $dir"
                 sudo rm -rf "workdir/mnt/$dir"
               fi
@@ -171,13 +171,13 @@ jobs:
           done
 
           for prop in "workdir/mnt/system/build.prop" "workdir/mnt/build.prop"; do
-            if [ -f "$prop" ]; then
+            if sudo test -f "$prop"; then
               if [ "${{ inputs.clean_build_prop_dupes }}" = "true" ]; then
                 sudo python3 scripts/clean_build_prop.py "$prop"
               fi
 
-              grep -q "ro.control_privapp_permissions=" "$prop" || echo "ro.control_privapp_permissions=log" | sudo tee -a "$prop" >/dev/null
-              grep -q "persist.sys.knox.userinfo=" "$prop" || echo "persist.sys.knox.userinfo=0" | sudo tee -a "$prop" >/dev/null
+              sudo grep -q "^ro.control_privapp_permissions=" "$prop" || echo "ro.control_privapp_permissions=log" | sudo tee -a "$prop" >/dev/null
+              sudo grep -q "^persist.sys.knox.userinfo=" "$prop" || echo "persist.sys.knox.userinfo=0" | sudo tee -a "$prop" >/dev/null
             fi
           done
 
